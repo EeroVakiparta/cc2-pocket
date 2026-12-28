@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+config.json
+access-code
+*.log
+tests/_actions.log

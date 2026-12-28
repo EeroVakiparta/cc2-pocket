@@ -1,0 +1,11 @@
+{
+  "name": "My printer",
+  "host": "192.168.x.x",
+  "sn": "printer serial number",
+  "bind": "127.0.0.1",
+  "port": 8090,
+  "camera_fps": 3,
+  "second_camera_url": "",
+  "second_camera_name": "Room",
+  "heater_ws_url": ""
+}

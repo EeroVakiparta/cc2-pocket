@@ -1,0 +1,16 @@
+# Example systemd unit. Copy to /etc/systemd/system/, change User and the paths, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now cc2-pocket
+[Unit]
+Description=cc2-pocket (phone page for the Centauri Carbon 2)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/cc2-pocket
+ExecStart=/usr/bin/python3 -m cc2pocket --config /home/pi/.config/cc2-pocket/config.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
