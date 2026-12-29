@@ -53,6 +53,11 @@ button.pri{background:var(--accent);color:#1a1205}
 button.danger{background:#5b2326;color:#ffdada}
 .view{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center;color:var(--dim)}
 .view img{width:100%;height:100%;object-fit:contain;display:block}
+.views{display:grid;gap:8px}
+@media (orientation:landscape) and (min-width:600px){.views.two{grid-template-columns:1fr 1fr}}
+.view .tag{position:absolute;left:8px;bottom:6px;font-size:12px;background:#000a;color:#fff;padding:2px 7px;border-radius:8px;font-variant-numeric:tabular-nums}
+.seg{display:flex;gap:6px;margin-bottom:10px}
+.seg button{flex:1;min-height:36px;padding:6px 4px;font-size:13px;font-weight:500}
 .view .msg{padding:12px;text-align:center;font-size:14px}
 .ctrl{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0;background:none}
 .ctrl button{min-height:58px;font-size:17px}
@@ -146,7 +151,11 @@ h3{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 8px;text-transform
 
 <section class="card">
   <div class="tabs" id="camtabs"></div>
-  <div class="view" id="view"><div class="msg">Camera is off. Tap a camera to watch.</div></div>
+  <div class="seg" id="quality">
+    <button data-q="auto">Auto</button><button data-q="saver">Saver</button>
+    <button data-q="normal">Normal</button><button data-q="smooth">Smooth</button>
+  </div>
+  <div class="views" id="views"><div class="view"><div class="msg">Cameras are off. Tap one to watch.</div></div></div>
 </section>
 
 <section class="card" id="traycard" hidden>
@@ -195,7 +204,7 @@ h3{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 8px;text-transform
 
 <script>
 const $ = id => document.getElementById(id);
-let S = null, camOn = null, sel = {file: null, tray: null, canvas: 0, plate: null}, lastOk = 0;
+let S = null, sel = {file: null, tray: null, canvas: 0, plate: null}, lastOk = 0;
 
 const dur = s => { if (s == null) return ''; s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60);
   return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`; };
@@ -260,7 +269,13 @@ function render(s) {
   const tabs = $('camtabs');
   if (tabs.dataset.n !== String(s.cameras.length)) {
     tabs.dataset.n = s.cameras.length;
-    tabs.innerHTML = s.cameras.map(c => `<button data-cam="${esc(c.id)}">${icon('cam')}${esc(c.name)}</button>`).join('');
+    tabs.innerHTML = s.cameras.map(c => `<button data-cam="${esc(c.id)}">${icon('cam')}${esc(c.name)}</button>`).join('')
+      + (s.cameras.length > 1 ? '<button data-cam="*">Both</button>' : '');
+    markCams();
+  }
+  for (const c of s.cameras) {
+    const tag = document.querySelector(`#views .view[data-cam="${c.id}"] .tag`);
+    if (tag) tag.textContent = c.name + (c.kb ? ` · ${c.fps < 1 ? 'slow' : Math.round(c.fps) + '/s'} · ${c.kb} kB/s` : '');
   }
 
   $('traycard').hidden = !s.trays.length;
@@ -289,27 +304,61 @@ async function poll() {
 }
 let timer = null;
 function schedule() { clearInterval(timer); if (!document.hidden) { poll(); timer = setInterval(poll, 3000); } }
-document.addEventListener('visibilitychange', () => { schedule(); if (document.hidden) showCam(null); });
+document.addEventListener('visibilitychange', () => { schedule(); if (document.hidden) { camsOn.clear(); syncCams(); } });
 
-function showCam(id) {
-  camOn = id;
-  const v = $('view');
-  document.querySelectorAll('#camtabs button').forEach(b => b.classList.toggle('on', b.dataset.cam === id));
-  if (!id) { v.innerHTML = '<div class="msg">Camera is off. Tap a camera to watch.</div>'; return; }
-  v.innerHTML = '<div class="msg">Opening the camera</div>';
-  const img = new Image();
-  img.alt = 'Camera';
-  img.onload = () => { if (camOn === id) { v.innerHTML = ''; v.appendChild(img); } };
-  img.onerror = async () => {
-    if (camOn !== id) return;
-    let msg = 'No picture from the camera';
-    try { const j = await (await fetch(`/cam/${id}/snap`)).json(); if (j.error) msg = j.error; } catch (e) {}
-    v.innerHTML = `<div class="msg">${esc(msg)}</div>`; camOn = null;
-    document.querySelectorAll('#camtabs button').forEach(b => b.classList.remove('on'));
-  };
-  img.src = `/cam/${id}/stream?t=${Date.now()}`;
+const camsOn = new Set();
+let quality = 'auto';
+try { quality = localStorage.getItem('cc2q') || 'auto'; } catch (e) {}
+const camIds = () => S ? S.cameras.map(c => c.id) : [];
+
+function markCams() {
+  document.querySelectorAll('#camtabs button').forEach(b => b.classList.toggle('on',
+    b.dataset.cam === '*' ? camsOn.size > 1 && camsOn.size === camIds().length : camsOn.has(b.dataset.cam)));
+  document.querySelectorAll('#quality button').forEach(b => b.classList.toggle('on', b.dataset.q === quality));
 }
-$('camtabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showCam(camOn === b.dataset.cam ? null : b.dataset.cam); });
+function closeView(box) { const img = box.querySelector('img'); if (img) img.src = ''; box.remove(); }
+
+function syncCams(restart) {
+  const views = $('views');
+  for (const box of [...views.children])
+    if (restart || !camsOn.has(box.dataset.cam) || box.dataset.err) closeView(box);
+  for (const id of camIds()) {
+    if (!camsOn.has(id) || views.querySelector(`.view[data-cam="${id}"]`)) continue;
+    const box = document.createElement('div');
+    box.className = 'view'; box.dataset.cam = id;
+    box.innerHTML = '<div class="msg">Opening the camera</div>';
+    const img = new Image();
+    img.alt = 'Camera';
+    img.onload = () => { if (box.isConnected && !img.isConnected) { box.innerHTML = '<span class="tag"></span>'; box.prepend(img); } };
+    img.onerror = async () => {
+      if (!box.isConnected) return;
+      let msg = 'No picture from the camera';
+      try { const j = await (await fetch(`/cam/${id}/snap`)).json(); if (j.error) msg = j.error; } catch (e) {}
+      box.innerHTML = `<div class="msg">${esc(msg)}</div>`; box.dataset.err = 1;
+      camsOn.delete(id); markCams();
+    };
+    img.src = `/cam/${id}/stream?q=${quality}&t=${Date.now()}`;
+    const after = camIds().slice(camIds().indexOf(id) + 1).map(n => views.querySelector(`.view[data-cam="${n}"]`)).find(Boolean);
+    views.insertBefore(box, after || null);
+  }
+  if (!views.children.length) views.innerHTML = '<div class="view"><div class="msg">Cameras are off. Tap one to watch.</div></div>';
+  views.classList.toggle('two', views.children.length > 1);
+  markCams();
+}
+$('camtabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.cam, all = camIds();
+  if (id === '*') { const full = camsOn.size === all.length; camsOn.clear(); if (!full) all.forEach(c => camsOn.add(c)); }
+  else if (camsOn.has(id)) camsOn.delete(id); else camsOn.add(id);
+  syncCams();
+});
+$('quality').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.dataset.q === quality) return;
+  quality = b.dataset.q;
+  try { localStorage.setItem('cc2q', quality); } catch (e) {}
+  syncCams(true);
+});
+markCams();
 
 function hold(btn, fn) {
   let t = null;

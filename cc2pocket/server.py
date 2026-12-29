@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -36,11 +37,12 @@ class App:
         self.cfg, self.log = cfg, log
         self.name = cfg.get("name") or "Centauri Carbon 2"
         self.bridge = Bridge(cfg["host"], cfg["sn"], code, int(cfg.get("mqtt_port", 1883)), log=log)
-        fps = float(cfg.get("camera_fps", 3))
+        self.fps = max(0.5, float(cfg.get("camera_fps", 3)))                 # "Normal"
+        self.max_fps = max(self.fps, float(cfg.get("camera_max_fps", 8)))    # "Smooth"
         cam_url = cfg.get("printer_camera_url") or f"http://{cfg['host']}:8080/"
-        self.cams = {"printer": Relay(cam_url, fps, self._camera_on, "printer")}
+        self.cams = {"printer": Relay(cam_url, self.max_fps, self._camera_on, "printer")}
         if cfg.get("second_camera_url"):
-            self.cams["second"] = Relay(cfg["second_camera_url"], fps, None, "second")
+            self.cams["second"] = Relay(cfg["second_camera_url"], self.max_fps, None, "second")
         self.second_name = cfg.get("second_camera_name") or "Room"
         self.heater_url = cfg.get("heater_ws_url")
         self._heater = {"at": -1e9, "state": None, "error": "", "busy": False}
@@ -119,8 +121,9 @@ class App:
             "can": {"pause": ph == "printing", "resume": ph == "paused",
                     "stop": ph in ("printing", "paused", "pausing", "resuming"),
                     "start": ph == "idle" and b.connected()},
-            "cameras": [{"id": "printer", "name": "Printer"}] +
-                       ([{"id": "second", "name": self.second_name}] if "second" in self.cams else []),
+            "cameras": [dict(id=cid, name="Printer" if cid == "printer" else self.second_name,
+                             **dict(zip(("fps", "kb"), cam.usage())))
+                        for cid, cam in self.cams.items()],
             "heater": self.heater_state(),
             "now": int(time.time()),
         }
@@ -262,7 +265,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.end_headers()
                         self.wfile.write(frame)
                 else:
-                    self._stream(cam)
+                    query = self.path.partition("?")[2]
+                    quality = next((p[2:] for p in query.split("&") if p.startswith("q=")), "auto")
+                    self._stream(cam, quality)
             else:
                 self.send_error(404)
         except PrinterError as e:
@@ -270,7 +275,21 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
-    def _stream(self, cam: Relay):
+    def _stream(self, cam: Relay, quality: str = "auto"):
+        """Send frames at the viewer's rate. The picture itself is passed on untouched
+        (no re-encoding: standard library only), so quality here means frames a second.
+
+        saver = one frame every 2 s, normal = camera_fps, smooth = camera_max_fps.
+        auto starts at normal and follows the link: when a frame takes long to hand to
+        the network it slows down, when frames leave at once it speeds up again.
+        """
+        app = self.app
+        low, auto_top = 0.5, min(app.max_fps, max(app.fps, 5.0))
+        rate = {"saver": low, "smooth": app.max_fps}.get(quality, app.fps)
+        try:   # a small send buffer keeps the delay short and makes a slow link show up as a slow write
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+        except OSError:
+            pass
         cam.join()
         try:
             seq = cam.seq
@@ -284,10 +303,21 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             deadline = time.monotonic() + MAX_VIEW_SECONDS
             while frame is not None and time.monotonic() < deadline:
+                began = time.monotonic()
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
                 self.wfile.write(frame)
                 self.wfile.write(b"\r\n")
                 self.wfile.flush()
+                took = time.monotonic() - began
+                cam.count(len(frame))
+                if quality == "auto":
+                    if took > 0.3:
+                        rate = max(low, rate * 0.6)
+                    elif took < 0.05:
+                        rate = min(auto_top, rate * 1.15)
+                wait = began + 1.0 / rate - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
                 frame, seq = cam.next_frame(seq)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass

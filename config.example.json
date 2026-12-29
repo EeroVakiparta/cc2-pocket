@@ -5,6 +5,7 @@
   "bind": "127.0.0.1",
   "port": 8090,
   "camera_fps": 3,
+  "camera_max_fps": 8,
   "second_camera_url": "",
   "second_camera_name": "Room",
   "heater_ws_url": ""

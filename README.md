@@ -31,6 +31,21 @@ The link to the printer is opened when somebody opens the page and closed about 
 after the last look, so it does not hold one of the printer's few client slots all day.
 Cameras run only while somebody is watching and stop after 10 minutes.
 
+Both cameras can be watched at the same time (stacked on a phone held upright, side by
+side when it is turned). Camera quality is a frame-rate choice, shown with the data it
+uses right now:
+
+| Choice | Frames | Use |
+|---|---|---|
+| Auto | starts at 3 a second, between 1 every 2 s and 5 a second | follows the link: slows down when frames leave slowly, speeds up again when they leave at once |
+| Saver | 1 every 2 s | mobile data, weak signal |
+| Normal | `camera_fps` (3 a second) | everyday |
+| Smooth | `camera_max_fps` (8 a second) | Wi-Fi |
+
+The picture itself is passed on as the camera made it. Picture size and JPEG compression
+are not changed, because that needs an image library and this runs on the standard
+library only. A smaller picture has to be set on the camera itself.
+
 ## There is no login. Keep it private.
 
 Anyone who can open the page can stop or start a print. Bind it to an address only your own
@@ -96,7 +111,7 @@ draws a picture only when Pillow is installed.
 4. To run it at boot: `deploy/cc2-pocket.service` is an example systemd unit.
 
 Optional config keys: `second_camera_url` and `second_camera_name` (any MJPEG or JPEG URL),
-`heater_ws_url` (`ws://<heater>/ws` for a Panda Breath), `camera_fps` (default 3),
+`heater_ws_url` (`ws://<heater>/ws` for a Panda Breath), `camera_fps` (default 3), `camera_max_fps` (default 8),
 `port` (default 8090), `action_log`.
 
 ### LAN Only mode or cloud mode?

@@ -163,6 +163,29 @@ class PocketTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(r.srv.app.cams["printer"].viewers, 0)     # upstream released
 
+    def test_two_cameras_at_once_and_quality(self):
+        r = self.rig
+        r.wait_phase("idle")
+
+        def frames(resp, seconds):
+            end, data = time.monotonic() + seconds, b""
+            while time.monotonic() < end:
+                data += resp.read1(65536)
+            return data.count(b"--frame")
+
+        with urllib.request.urlopen(r.base + "/cam/printer/stream?q=saver", timeout=10) as slow, \
+                urllib.request.urlopen(r.base + "/cam/second/stream?q=smooth", timeout=10) as fast:
+            self.assertEqual(r.srv.app.cams["printer"].viewers, 1)
+            self.assertEqual(r.srv.app.cams["second"].viewers, 1)
+            n_fast = frames(fast, 2.0)
+            n_slow = frames(slow, 0.5)
+            self.assertGreaterEqual(n_fast, 4)          # smooth: several frames a second
+            self.assertLessEqual(n_slow, 3)             # saver: one frame every two seconds
+            cams = {c["id"]: c for c in r.get("/api/state")[1]["cameras"]}
+            self.assertGreater(cams["second"]["kb"] + cams["second"]["fps"], 0)
+        time.sleep(0.3)
+        self.assertEqual(r.srv.app.cams["second"].viewers, 0)
+
 
 class WrongCodeTest(unittest.TestCase):
     def test_wrong_access_code_is_reported(self):

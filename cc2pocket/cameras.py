@@ -1,11 +1,12 @@
 """Relay an MJPEG camera to several viewers over one upstream connection.
 
 The upstream is opened when the first viewer joins and closed when the last one
-leaves, so an idle page costs no data. Frames are passed on at most `fps` times a
-second to keep mobile data use down.
+leaves, so an idle page costs no data. The relay keeps at most `fps` frames a second;
+each viewer then takes them at its own, possibly lower, rate (see server._stream).
 """
 from __future__ import annotations
 
+import collections
 import http.client
 import socket
 import threading
@@ -22,6 +23,17 @@ class Relay:
         self.viewers = 0
         self.error = ""
         self._gen = 0   # bumped when the reader should stop
+        self._sent: collections.deque = collections.deque(maxlen=400)   # (time, bytes) per frame sent on
+
+    def count(self, size: int) -> None:
+        """Note one frame of `size` bytes sent to a viewer."""
+        self._sent.append((time.monotonic(), size))
+
+    def usage(self, window: float = 5.0) -> tuple[float, int]:
+        """(frames a second, kilobytes a second) sent to all viewers lately."""
+        cut = time.monotonic() - window
+        recent = [n for t, n in list(self._sent) if t >= cut]
+        return round(len(recent) / window, 1), round(sum(recent) / window / 1000)
 
     def join(self) -> None:
         with self.cond:
