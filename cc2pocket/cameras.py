@@ -15,8 +15,11 @@ from urllib.parse import urlsplit
 
 
 class Relay:
-    def __init__(self, url: str, fps: float = 3.0, before_open=None, name: str = "camera"):
-        self.url, self.fps, self.before_open, self.name = url, fps, before_open, name
+    def __init__(self, url, fps: float = 3.0, before_open=None, name: str = "camera"):
+        # `url` may be a list of addresses to try in turn; the one that gives a picture is kept.
+        self.urls = [url] if isinstance(url, str) else list(url)
+        self.url = self.urls[0]
+        self.fps, self.before_open, self.name = fps, before_open, name
         self.cond = threading.Condition()
         self.frame: bytes | None = None
         self.seq = 0
@@ -55,11 +58,14 @@ class Relay:
         return gen == self._gen
 
     def _read(self, gen: int) -> None:
-        u = urlsplit(self.url)
-        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
-        tries = 0
-        while self._alive(gen) and tries < 3:
+        tries, got = 0, True
+        while self._alive(gen) and tries < max(3, len(self.urls)):
             tries += 1
+            if not got and len(self.urls) > 1:   # no picture from this address: try the next one
+                self.url = self.urls[(self.urls.index(self.url) + 1) % len(self.urls)]
+            got = False
+            u = urlsplit(self.url)
+            path = (u.path or "/") + (f"?{u.query}" if u.query else "")
             if self.before_open:
                 try:
                     self.before_open()
@@ -86,7 +92,7 @@ class Relay:
                         now = time.monotonic()
                         if now - last >= 1.0 / self.fps:
                             last = now
-                            tries = 0
+                            tries, got = 0, True
                             with self.cond:
                                 self.frame, self.error = frame, ""
                                 self.seq += 1

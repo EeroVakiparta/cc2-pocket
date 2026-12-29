@@ -39,7 +39,9 @@ class App:
         self.bridge = Bridge(cfg["host"], cfg["sn"], code, int(cfg.get("mqtt_port", 1883)), log=log)
         self.fps = max(0.5, float(cfg.get("camera_fps", 3)))                 # "Normal"
         self.max_fps = max(self.fps, float(cfg.get("camera_max_fps", 8)))    # "Smooth"
-        cam_url = cfg.get("printer_camera_url") or f"http://{cfg['host']}:8080/"
+        # Other projects report the stream at different paths on different firmware.
+        cam_url = cfg.get("printer_camera_url") or [
+            f"http://{cfg['host']}:8080{p}" for p in ("/?action=stream", "/mjpeg", "/")]
         self.cams = {"printer": Relay(cam_url, self.max_fps, self._camera_on, "printer")}
         if cfg.get("second_camera_url"):
             self.cams["second"] = Relay(cfg["second_camera_url"], self.max_fps, None, "second")
